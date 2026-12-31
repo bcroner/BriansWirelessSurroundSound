@@ -1,17 +1,24 @@
 name: BriansWirelessSurroundSound CI
 on:
   push:
-    branches: [ main ]
   pull_request:
     branches: [ main ]
 jobs:
   build-and-verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+  sanitizers:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Build & Verify 9.1 Wireless Spatial DSP Engine
-        run: |
-          mkdir -p build && cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release
-          cmake --build . -j$(nproc)
-          ./brians_wireless_surround --self-test
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBWSS_SANITIZE=ON
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure

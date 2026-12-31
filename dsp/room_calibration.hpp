@@ -1,39 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include "channel_layout.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace brians_surround::dsp {
 
-constexpr size_t NUM_CHANNELS_9_1 = 10;
-constexpr float SPEED_OF_SOUND_MPS = 343.0f;
+constexpr float SPEED_OF_SOUND_MPS = 343.0f; // dry air, 20 C
+constexpr float MIN_DISTANCE_M = 0.25f;
+constexpr float MIN_TRIM_DB = -12.0f;
+
+struct PeqBand {
+    float frequency_hz;
+    float gain_db;
+    float q;
+};
 
 struct SpeakerCalibration {
-    float distance_meters;
-    float delay_ms;
-    float trim_db;
-    float linear_gain;
+    float distance_meters = 0;
+    float delay_ms = 0;
+    float trim_db = 0;
+    float linear_gain = 1;
+    std::vector<PeqBand> eq{}; // room-mode cuts, filled in by room_measurement.hpp
 };
+
+using RoomCalibration = std::array<SpeakerCalibration, NUM_CHANNELS_9_1>;
 
 class RoomCalibrator {
 public:
-    [[nodiscard]] static std::array<SpeakerCalibration, NUM_CHANNELS_9_1> calibrate(
-        const std::array<float, NUM_CHANNELS_9_1>& distances_m) noexcept
+    // Delays the nearer speakers and turns them down so that every speaker arrives together
+    // and equally loud at the seat, assuming free-field 1/r level.
+    [[nodiscard]] static RoomCalibration calibrate(
+        const std::array<float, NUM_CHANNELS_9_1>& distances_m)
     {
-        float max_dist = 0.0f;
-        for (float d : distances_m) {
-            if (d > max_dist) max_dist = d;
-        }
-        std::array<SpeakerCalibration, NUM_CHANNELS_9_1> out{};
-        for (size_t i = 0; i < NUM_CHANNELS_9_1; ++i) {
-            float d = std::max(0.25f, distances_m[i]);
-            float delay_ms = ((max_dist - d) / SPEED_OF_SOUND_MPS) * 1000.0f;
-            float db_diff = std::clamp(20.0f * std::log10(d / std::max(0.25f, max_dist)), -6.0f, 6.0f);
-            float lin_gain = std::pow(10.0f, db_diff / 20.0f);
-            out[i] = SpeakerCalibration{d, delay_ms, db_diff, lin_gain};
+        std::array<float, NUM_CHANNELS_9_1> d{};
+        for (size_t i = 0; i < d.size(); ++i)
+            d[i] = std::isfinite(distances_m[i]) ? std::max(MIN_DISTANCE_M, distances_m[i]) : MIN_DISTANCE_M;
+        const float farthest = *std::max_element(d.begin(), d.end());
+
+        RoomCalibration out{};
+        for (size_t i = 0; i < d.size(); ++i) {
+            out[i].distance_meters = d[i];
+            out[i].delay_ms = (farthest - d[i]) / SPEED_OF_SOUND_MPS * 1000.0f;
+            set_trim(out[i], 20.0f * std::log10(d[i] / farthest));
         }
         return out;
+    }
+
+    static void set_trim(SpeakerCalibration& c, float db) noexcept {
+        c.trim_db = std::clamp(db, MIN_TRIM_DB, 0.0f);
+        c.linear_gain = std::pow(10.0f, c.trim_db / 20.0f);
     }
 };
 
